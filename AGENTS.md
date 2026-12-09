@@ -1,5 +1,14 @@
 # Working on a deck as an agent
 
+## Jinzhou's development log
+
+Keep `jinzhou-dev-log.md` on Jinzhou's development branch. For a pull request
+to the upstream project's default branch, start from the upstream base and
+bring over only the intended changes. Before pushing the PR branch, check
+`git log --oneline <upstream-base>..HEAD -- jinzhou-dev-log.md` and
+`git diff --name-only <upstream-base>...HEAD -- jinzhou-dev-log.md`.
+Both should produce no output, so the log stays out of the PR's commits and diff.
+
 ## Repository test environment
 
 When working in the slide-editor repository, run only the targeted tests that
