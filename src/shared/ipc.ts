@@ -252,12 +252,18 @@ export type AgentSessionState = AgentSessionConnection | { active: false };
 export type { AgentContextDraft, AgentRequest, AgentResponse };
 
 export type PresentationCommand =
-  | { type: 'next' | 'prev' | 'toggleBlank' | 'swapDisplays' | 'exit' }
+  | { type: 'next' | 'prev' | 'toggleBlank' | 'toggleAudienceFullscreen' | 'swapDisplays' | 'exit' }
   | { type: 'goTo'; slide: number }
   /** The presenter's video speed for the current slide (`>` / `<` / `=`). */
   | { type: 'videoRate'; change: 'faster' | 'slower' | 'normal' };
 
+export interface PresentationVideos {
+  sampledAt: number;
+  clips: { id: string; time: number; rate: number; playing: boolean }[];
+}
+
 export interface PresentationState {
+  videos?: PresentationVideos;
   cursor: { slide: number; step: number };
   steps: number;
   startedAt: number;
@@ -278,6 +284,7 @@ export interface DisplayInfo {
 }
 
 export interface PresentOptions {
+  windowShare?: boolean;
   audienceDisplayId?: number;
   presenterDisplayId?: number;
   /** Open Speaker View even when audience and presenter resolve to one display. */

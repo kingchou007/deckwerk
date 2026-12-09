@@ -143,6 +143,42 @@ describe('speaker view', () => {
     view.destroy();
   });
 
+  it('keeps notes size and reading position through builds and starts each slide at the top', () => {
+    const view = open();
+    const deck = deckOf(['Intro', 'Method']);
+    deck.slides[1].notes = 'Explain the method';
+    view.setDeck(deck);
+    const notes = host.querySelector<HTMLTextAreaElement>('.speaker-notes')!;
+    host.querySelector<HTMLButtonElement>('.notes-larger')!.click();
+    const size = notes.style.fontSize;
+    expect(parseFloat(size)).toBeGreaterThan(0);
+    notes.scrollTop = 90;
+    view.setState(state({ cursor: { slide: 0, step: 1 } }));
+    expect(notes.scrollTop).toBe(90);
+    view.setState(state({ cursor: { slide: 1, step: 0 } }));
+    expect(notes.value).toBe('Explain the method');
+    expect(notes.scrollTop).toBe(0);
+    expect(notes.style.fontSize).toBe(size);
+    host.querySelector<HTMLButtonElement>('.notes-smaller')!.click();
+    expect(parseFloat(notes.style.fontSize)).toBeLessThan(parseFloat(size));
+    expect(commands).toEqual([]);
+    view.destroy();
+  });
+
+  it('opens in focus view and restores the full presenter layout on demand', () => {
+    const view = open();
+    view.setDeck(deckOf(['Intro']));
+    const focus = host.querySelector<HTMLButtonElement>('.notes-focus')!;
+    expect(host.classList.contains('notes-focused')).toBe(true);
+    focus.click();
+    expect(host.classList.contains('notes-focused')).toBe(false);
+    expect(focus.getAttribute('aria-pressed')).toBe('false');
+    focus.click();
+    expect(host.classList.contains('notes-focused')).toBe(true);
+    expect(commands).toEqual([]);
+    view.destroy();
+  });
+
   it('reports slide and build position', () => {
     const view = open();
     view.setDeck(deckOf(['Intro', 'Method', 'Results']));

@@ -1,5 +1,6 @@
 import type { Deck } from '@shared/deck.js';
 import type { PresentationCommand, PresentationState } from '@shared/ipc.js';
+import { followPresentationVideos } from '../player/presentationVideo.js';
 import { resolveState } from '@shared/timeline.js';
 import { revealImagesWhenDecoded } from '../player/imageDecode.js';
 import { freezePreviewVideos, releasePreviewVideos } from '../player/previewPoster.js';
@@ -23,6 +24,7 @@ import { videoRateChangeForKey } from '../player/videoRate.js';
 
 export interface SpeakerViewOptions {
   host: HTMLElement;
+  liveVideos?: boolean;
   resolveSrc: (src: string) => string;
   onCommand: (command: PresentationCommand) => void;
   onNotesChange?: (slideId: string, notes: string) => void;
@@ -77,7 +79,13 @@ const MARKUP = `
         <div class="presenter-clock wall-clock"><span>Local time</span><strong class="speaker-wall-clock">--:--</strong></div>
       </section>
       <section class="notes-panel" aria-label="Speaker notes">
-        <h2>Notes</h2>
+        <div class="notes-heading"><h2>Notes</h2>
+          <div>
+            <button class="notes-focus" aria-pressed="true" title="Focus on the current slide and notes">Focus</button>
+            <button class="notes-smaller" aria-label="Decrease notes font size" title="Decrease notes font size">A−</button>
+            <button class="notes-larger" aria-label="Increase notes font size" title="Increase notes font size">A+</button>
+          </div>
+        </div>
         <textarea class="speaker-notes" aria-label="Speaker notes for the current slide" placeholder="Notes for this slide…" spellcheck="true"></textarea>
       </section>
     </aside>
@@ -100,7 +108,7 @@ const MARKUP = `
 export function createSpeakerView(options: SpeakerViewOptions): SpeakerView {
   const { host, resolveSrc, onCommand, now = () => Date.now() } = options;
   const openedAt = now();
-  host.classList.add('speaker-view');
+  host.classList.add('speaker-view', 'notes-focused');
   host.innerHTML = MARKUP;
 
   const pick = <T extends HTMLElement>(selector: string): T => {
@@ -164,7 +172,24 @@ export function createSpeakerView(options: SpeakerViewOptions): SpeakerView {
     }
   }
 
-  notes.disabled = !options.onNotesChange;
+  const focus = pick<HTMLButtonElement>('.notes-focus');
+  focus.addEventListener('click', () => {
+    const active = host.classList.toggle('notes-focused');
+    focus.setAttribute('aria-pressed', String(active));
+    render();
+  });
+  const smaller = pick<HTMLButtonElement>('.notes-smaller');
+  const larger = pick<HTMLButtonElement>('.notes-larger');
+  function resizeNotes(delta: number): void {
+    const current = parseFloat(getComputedStyle(notes).fontSize) || 20;
+    const size = Math.max(12, Math.min(64, current + delta));
+    notes.style.fontSize = `${size}px`;
+    smaller.disabled = size === 12;
+    larger.disabled = size === 64;
+  }
+  smaller.addEventListener('click', () => resizeNotes(-2));
+  larger.addEventListener('click', () => resizeNotes(2));
+  notes.readOnly = !options.onNotesChange;
   notes.addEventListener('change', commitNotes);
   notes.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
@@ -185,21 +210,27 @@ export function createSpeakerView(options: SpeakerViewOptions): SpeakerView {
     if (!slide) return;
     const stage = document.createElement('div');
     stage.className = 'stage';
-    stage.appendChild(renderSlide(slide, { resolveSrc, mediaPreload: 'metadata', deferVideoSrc: true }));
+    const live = options.liveVideos && target === currentHost;
+    stage.appendChild(renderSlide(slide, { resolveSrc, mediaPreload: 'metadata', deferVideoSrc: !live }));
     target.appendChild(stage);
     applyStaticSlideState(stage, slide, resolveState(slide, step));
     const bounds = target.getBoundingClientRect();
     applyStageScale(stage, deck!, { w: bounds.width, h: bounds.height });
-    for (const video of stage.querySelectorAll('video')) video.pause();
+    if (live) {
+      for (const video of stage.querySelectorAll('video')) {
+        video.muted = true;
+        video.controls = false;
+        video.loop = false;
+        video.addEventListener('loadeddata', () => followPresentationVideos(currentHost, state.videos), { once: true });
+      }
+      followPresentationVideos(currentHost, state.videos);
+    }
     // Large JPEGs otherwise paint their first decoded scanlines as a thin strip
     // before the complete bitmap is ready. Keep both current and next previews
     // atomic just like the audience Player.
     revealImagesWhenDecoded(stage);
-    // Speaker View is a pair of still previews, not a playback surface. Capture
-    // one decoded frame per source/in-point and reuse it across re-renders. In
-    // particular, the next slide is warm before it becomes current, so moving
-    // through a video-heavy deck never opens on an undecoded black frame.
-    freezePreviewVideos(stage);
+    // Upcoming slides and overview thumbnails only need a poster frame.
+    if (!live) freezePreviewVideos(stage);
   }
 
   function render(): void {
@@ -215,6 +246,7 @@ export function createSpeakerView(options: SpeakerViewOptions): SpeakerView {
     if (shownNotesSlideId !== slide?.id || document.activeElement !== notes) {
       notes.value = slide?.notes ?? '';
     }
+    if (shownNotesSlideId !== slide?.id) notes.scrollTop = 0;
     shownNotesSlideId = slide?.id ?? null;
     if (!overview.hidden) {
       const range = `${state.range?.start ?? 0}:${state.range?.end ?? deck.slides.length - 1}`;
@@ -366,8 +398,11 @@ export function createSpeakerView(options: SpeakerViewOptions): SpeakerView {
       theme.textContent = rewriteCssAssetUrls(css, resolveSrc);
     },
     setState(next) {
+      const samePosition = state.cursor.slide === next.cursor.slide && state.cursor.step === next.cursor.step
+        && state.steps === next.steps && state.range?.start === next.range?.start && state.range?.end === next.range?.end;
       state = next;
-      render();
+      if (samePosition && next.videos) followPresentationVideos(currentHost, next.videos);
+      else render();
       tick();
     },
     refresh() {
@@ -392,8 +427,10 @@ export function createSpeakerView(options: SpeakerViewOptions): SpeakerView {
       clearOverview();
       theme?.remove();
       theme = null;
+      releasePreviewVideos(currentHost);
+      releasePreviewVideos(nextHost);
       host.replaceChildren();
-      host.classList.remove('speaker-view', 'overview-open', 'overview-grid');
+      host.classList.remove('speaker-view', 'notes-focused', 'overview-open', 'overview-grid');
     },
   };
 }
@@ -425,7 +462,9 @@ export function bindSpeakerKeys(
     } else if (key === 'Escape') {
       // Escape ends the show even with the rail open, as it does without it;
       // only the full-screen grid, a dialog over everything, closes first.
-      if (!(overview?.isGridOpen() && overview.closeOverview())) onCommand({ type: 'exit' });
+      if (overview?.isGridOpen()) overview.closeOverview();
+      else if (document.fullscreenElement) void document.exitFullscreen();
+      else onCommand({ type: 'exit' });
     } else if (videoRateChangeForKey(key)) {
       onCommand({ type: 'videoRate', change: videoRateChangeForKey(key)! });
     } else {

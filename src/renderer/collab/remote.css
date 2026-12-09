@@ -95,7 +95,7 @@
   .remote-view .speaker-sidebar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
   .remote-view .next-panel { grid-template-rows: 22px auto; }
   .remote-view .timers { gap: 8px; }
-  .remote-view .notes-panel { grid-column: 1 / -1; grid-template-rows: 22px minmax(0, 1fr); }
+  .remote-view .notes-panel { grid-column: 1 / -1; grid-template-rows: auto minmax(0, 1fr); }
   .remote-view .speaker-notes { font-size: 16px; }
   .remote-view .presentation-clock strong { font-size: 30px; }
   .remote-view .slide-clock strong { font-size: 22px; }
@@ -116,7 +116,7 @@
   .remote-view .next-panel { grid-template-rows: 22px auto; }
   .remote-view .timers { gap: 6px; justify-content: flex-start; }
   .remote-view .wall-clock { display: none; }
-  .remote-view .notes-panel { grid-column: 1 / -1; grid-template-rows: 22px minmax(0, 1fr); }
+  .remote-view .notes-panel { grid-column: 1 / -1; grid-template-rows: auto minmax(0, 1fr); }
   .remote-view .speaker-notes { font-size: 15px; }
   .remote-view .presentation-clock strong { font-size: 26px; }
   .remote-view .slide-clock strong { font-size: 18px; }

@@ -3,7 +3,7 @@ import {
   chooseAudienceDisplay,
   chooseDisplayById,
   shouldOpenSpeakerView,
-  shouldShowAudienceWindow,
+  shouldFullscreenAudience,
   swappedPresentationDisplays,
 } from '../src/main/presentationDisplays.js';
 
@@ -34,13 +34,13 @@ describe('presenter display placement', () => {
     expect(shouldOpenSpeakerView(laptop, laptop, true)).toBe(true);
   });
 
-  it('keeps the audience window hidden when forced Speaker View owns the same display', () => {
+  it('keeps the audience window out of fullscreen when forced Speaker View owns the same display', () => {
     const laptop = { id: 1 };
     const projector = { id: 2 };
 
-    expect(shouldShowAudienceWindow(laptop, laptop, true)).toBe(false);
-    expect(shouldShowAudienceWindow(projector, laptop, true)).toBe(true);
-    expect(shouldShowAudienceWindow(laptop, laptop, false)).toBe(true);
+    expect(shouldFullscreenAudience(laptop, laptop, true)).toBe(false);
+    expect(shouldFullscreenAudience(projector, laptop, true)).toBe(true);
+    expect(shouldFullscreenAudience(laptop, laptop, false)).toBe(true);
   });
 
   it('switches the audience and presenter roles while both displays remain connected', () => {

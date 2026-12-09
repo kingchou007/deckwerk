@@ -10,7 +10,7 @@ const electron = vi.hoisted(() => ({
   created: [] as Array<{
     options: Record<string, unknown>;
     ready: () => void;
-    window: { show: ReturnType<typeof vi.fn>; setFullScreen: ReturnType<typeof vi.fn> };
+    window: { showInactive: ReturnType<typeof vi.fn>; show: ReturnType<typeof vi.fn>; setFullScreen: ReturnType<typeof vi.fn> };
   }>,
   display: {
     id: 7,
@@ -24,6 +24,7 @@ vi.mock('electron', () => ({
     once = vi.fn((event: string, listener: () => void) => {
       if (event === 'ready-to-show') electron.created.at(-1)!.ready = listener;
     });
+    showInactive = vi.fn();
     show = vi.fn();
     focus = vi.fn();
     setFullScreen = vi.fn();
@@ -63,19 +64,24 @@ describe('Speaker View window visibility', () => {
     expect(electron.created[0].window.setFullScreen).toHaveBeenCalledWith(true);
   });
 
-  it('opens one-display Speaker View directly without flashing the audience view', () => {
+  it('opens two shareable ordinary windows on one display without stealing speaker focus', () => {
     createPresentWindow(0, electron.display.id, undefined, false);
-    createPresenterWindow(electron.display.id);
+    createPresenterWindow(electron.display.id, false, true);
 
     const [audience, speaker] = electron.created;
     audience.ready();
-    expect(audience.options.fullscreen).toBe(false);
+    expect(audience.options).toMatchObject({
+      fullscreen: false, useContentSize: true, width: 1792, height: 1008,
+      webPreferences: { backgroundThrottling: false },
+    });
+    expect(audience.window.showInactive).toHaveBeenCalledOnce();
     expect(audience.window.show).not.toHaveBeenCalled();
     expect(audience.window.setFullScreen).not.toHaveBeenCalled();
 
     speaker.ready();
     expect(speaker.window.show).toHaveBeenCalledOnce();
-    expect(speaker.window.setFullScreen).toHaveBeenCalledWith(true);
+    expect(speaker.options.fullscreen).toBe(false);
+    expect(speaker.window.setFullScreen).not.toHaveBeenCalled();
   });
 
   it('makes Speaker View visible above a fullscreen audience window', () => {

@@ -210,10 +210,19 @@ export function createPresentWindow(
   cursorSlide = 0,
   displayId?: number,
   endSlideIndex?: number,
-  visible = true,
+  fullscreen = true,
+  canvas = { w: 1920, h: 1080 },
 ): BrowserWindow {
   const { displays, primary } = presentationScreens();
   const target = chooseDisplayById(displays, displayId, chooseAudienceDisplay(displays, primary));
+
+  // Size the captured content (excluding window chrome) in the deck's ratio.
+  // Leave room for the title bar on displays shorter than the slide.
+  const area = target.workArea;
+  const scale = Math.min(1, 1920 / canvas.w, area.width / canvas.w,
+    Math.max(1, area.height - 48) / canvas.h);
+  const width = Math.max(1, Math.floor(canvas.w * scale));
+  const height = Math.max(1, Math.floor(canvas.h * scale));
 
   const win = new BrowserWindow({
     x: target.bounds.x,
@@ -221,11 +230,18 @@ export function createPresentWindow(
     width: target.bounds.width,
     height: target.bounds.height,
     backgroundColor: '#000000',
-    fullscreen: visible,
+    fullscreen,
+    ...(!fullscreen && {
+      x: area.x + area.width - width,
+      y: area.y,
+      width,
+      height,
+      useContentSize: true,
+    }),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      backgroundThrottling: !HEADLESS_TEST,
+      backgroundThrottling: false,
       // A hidden window is never mapped, so it gets no compositor frames and
       // every DevTools input event waits out a ~1 s fallback. Offscreen
       // rendering keeps producing frames with nothing on screen.
@@ -239,8 +255,16 @@ export function createPresentWindow(
       autoplayPolicy: 'no-user-gesture-required',
     },
   });
+  // The macOS fullscreen speaker window gets its own Space. Keep the
+  // selected capture source on that Space too, behind the speaker window.
+  if (!fullscreen && process.platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
   openWebLinksExternally(win);
-  if (visible) win.once('ready-to-show', () => showFullscreenWindow(win));
+  win.once('ready-to-show', () => {
+    if (fullscreen) showFullscreenWindow(win);
+    else if (!HEADLESS_TEST) win.showInactive();
+  });
   loadAudiencePage(win, { slide: cursorSlide, endSlide: endSlideIndex });
   return win;
 }
@@ -289,6 +313,7 @@ export function loadSpeakerPage(win: BrowserWindow): void {
 export function createPresenterWindow(
   displayId?: number,
   visibleAboveFullscreen = false,
+  windowed = false,
 ): BrowserWindow {
   const { displays, primary } = presentationScreens();
   const target = chooseDisplayById(displays, displayId, primary);
@@ -297,7 +322,11 @@ export function createPresenterWindow(
     y: target.bounds.y,
     width: target.bounds.width,
     height: target.bounds.height,
-    fullscreen: true,
+    fullscreen: !windowed,
+    ...(windowed && {
+      ...target.workArea,
+      width: Math.floor(target.workArea.width / 2),
+    }),
     autoHideMenuBar: true,
     backgroundColor: APP_BACKGROUND,
     title: 'Speaker View',
@@ -316,10 +345,13 @@ export function createPresenterWindow(
   });
   openWebLinksExternally(win);
   win.once('ready-to-show', () => {
-    if (visibleAboveFullscreen) showSpeakerWindowAboveFullscreen(win);
+    if (windowed) {
+      if (!HEADLESS_TEST) win.show();
+    } else if (visibleAboveFullscreen) showSpeakerWindowAboveFullscreen(win);
     else showFullscreenWindow(win);
   });
-  loadSpeakerPage(win);
+  if (windowed) loadRenderer(win, 'presenter', '?windowShare=1');
+  else loadSpeakerPage(win);
   return win;
 }
 

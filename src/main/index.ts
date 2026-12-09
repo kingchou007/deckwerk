@@ -118,7 +118,7 @@ import {
   chooseAudienceDisplay,
   chooseDisplayById,
   shouldOpenSpeakerView,
-  shouldShowAudienceWindow,
+  shouldFullscreenAudience,
   swappedPresentationDisplays,
 } from './presentationDisplays.js';
 import { moveFullscreenWindow } from './fullscreenMove.js';
@@ -203,8 +203,9 @@ function openSpeakerWindow(
   state: DeckWindowState,
   displayId: number,
   visibleAboveFullscreen: boolean,
+  windowed = false,
 ): BrowserWindow {
-  const win = createPresenterWindow(displayId, visibleAboveFullscreen);
+  const win = createPresenterWindow(displayId, visibleAboveFullscreen, windowed);
   state.presenter = win;
   attachWindow(state, win);
   sendStateWhenLoaded(state, win);
@@ -1294,7 +1295,7 @@ function registerHandlers(): void {
     }
     const audienceDisplay = chooseDisplayById(
       displays,
-      options.audienceDisplayId,
+      options.windowShare ? primary.id : options.audienceDisplayId,
       chooseAudienceDisplay(displays, primary),
     );
     const presenterDisplay = chooseDisplayById(
@@ -1305,9 +1306,9 @@ function registerHandlers(): void {
     const openSpeakerView = shouldOpenSpeakerView(
       audienceDisplay,
       presenterDisplay,
-      options.speakerView,
+      options.speakerView || options.windowShare,
     );
-    const showAudienceWindow = shouldShowAudienceWindow(
+    const fullscreenAudience = !options.windowShare && shouldFullscreenAudience(
       audienceDisplay,
       presenterDisplay,
       openSpeakerView,
@@ -1322,12 +1323,13 @@ function registerHandlers(): void {
       slideIndex,
       audienceDisplay.id,
       options.endSlideIndex,
-      showAudienceWindow,
+      fullscreenAudience,
+      state.session?.deck.canvas,
     );
     state.present = audience;
     attachWindow(state, audience);
     state.presenter = openSpeakerView
-      ? openSpeakerWindow(state, presenterDisplay.id, false)
+      ? openSpeakerWindow(state, presenterDisplay.id, false, !fullscreenAudience)
       : null;
     endShowWhenClosed(state, audience);
   });
@@ -1337,6 +1339,17 @@ function registerHandlers(): void {
     if (command.type === 'exit') {
       state.present?.close();
       state.presenter?.close();
+      return;
+    }
+    if (command.type === 'toggleAudienceFullscreen') {
+      const audience = state.present;
+      if (!audience || audience.isDestroyed()) return;
+      if (event.sender !== audience.webContents && event.sender !== state.presenter?.webContents) return;
+      if (process.platform === 'darwin' && !audience.isFullScreen()) {
+        audience.setSimpleFullScreen(!audience.isSimpleFullScreen());
+      } else {
+        audience.setFullScreen(!audience.isFullScreen());
+      }
       return;
     }
     if (command.type === 'swapDisplays') {
@@ -1350,7 +1363,7 @@ function registerHandlers(): void {
   });
   ipcMain.on(IPC.presentState, (event, presentation: PresentationState) => {
     const state = ownerOf(event.sender);
-    if (!state) return;
+    if (!state || event.sender !== state.present?.webContents) return;
     state.presentationState = presentation;
     state.presenter?.webContents.send(IPC.presentState, presentation);
   });

@@ -26,6 +26,7 @@ export type PresentationBusMessage =
   | { kind: 'seed'; deck: Deck; themeCss: string; mediaVariants?: Record<string, string>; hostClientId?: string }
   /** Audience → speaker: where the presentation is and how long it has run. */
   | { kind: 'state'; state: PresentationState }
+  | { kind: 'videos'; cursor: PresentationState['cursor']; videos: NonNullable<PresentationState['videos']> }
   /** Speaker → audience: a presenter control. */
   | { kind: 'command'; command: PresentationCommand }
   /**

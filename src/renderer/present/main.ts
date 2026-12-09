@@ -1,3 +1,4 @@
+import { readPresentationVideos, watchPresentationVideos } from '../player/presentationVideo.js';
 import '../player/player.css';
 import type { DeckSession } from '@shared/ipc.js';
 import type { PresentationCommand } from '@shared/ipc.js';
@@ -22,6 +23,12 @@ import { rewriteCssAssetUrls } from '../player/render.js';
 const root = document.getElementById('root');
 if (!root) throw new Error('missing #root');
 hideCursorWhenIdle(document.body);
+window.addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() !== 'f' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')) return;
+  event.preventDefault();
+  window.api.sendPresentCommand({ type: 'toggleAudienceFullscreen' });
+});
 
 let player: Player | null = null;
 let session: DeckSession | null = null;
@@ -71,6 +78,7 @@ function publish(): void {
   const cursor = player.getCursor();
   window.api.publishPresentState({
     cursor,
+    videos: readPresentationVideos(root!),
     steps: stepsOnSlide,
     startedAt,
     slideStartedAt,
@@ -78,6 +86,8 @@ function publish(): void {
     ...(range ? { range } : {}),
   });
 }
+
+watchPresentationVideos(root, publish);
 
 function toggleBlank(): void {
   player?.toggleBlank();
@@ -207,8 +217,8 @@ window.api.onDeckState((nextSession) => {
 // already have fired — reopening this window mid-talk must not show black.
 void (async () => {
   const initialSession = await window.api.getDeck();
-  if (!initialSession) return;
+  if (!initialSession || session) return;
   session = initialSession;
-  await applyTheme();
+  void applyTheme();
   start(initialSession);
 })();

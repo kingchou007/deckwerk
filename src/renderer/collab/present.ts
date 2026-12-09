@@ -4,6 +4,7 @@ import '../appChrome.css';
 import '../presenter/presenter.css';
 import './present.css';
 import type { Deck } from '@shared/deck.js';
+import { readPresentationVideos, watchPresentationVideos } from '../player/presentationVideo.js';
 import type { PresentationCommand, PresentationState } from '@shared/ipc.js';
 import {
   nextLeavesPresentationRange,
@@ -306,6 +307,8 @@ function retitle(): void {
   document.title = deck ? `${what} — ${deck.title}` : what;
 }
 
+let stopVideoUpdates: (() => void) | undefined;
+
 function mountAudience(): void {
   if (player || !deck) return;
   retitle();
@@ -317,6 +320,11 @@ function mountAudience(): void {
     trackVideoLoading(stageHost);
     videoLoadingTracked = true;
   }
+  stopVideoUpdates = watchPresentationVideos(stageHost, () => {
+    if (!bus || !player) return;
+    lastState.videos = readPresentationVideos(stageHost);
+    bus.post({ kind: 'videos', cursor: lastState.cursor, videos: lastState.videos });
+  });
   player = new Player({
     deck,
     container: stageHost,
@@ -347,11 +355,12 @@ function mountAudience(): void {
 }
 
 function unmountAudience(): void {
+  stopVideoUpdates?.();
   unbindAudienceKeys?.();
   unbindAudienceKeys = null;
   player?.destroy();
   player = null;
-  // Speaker View plays nothing: keep what is in memory, fetch nothing more.
+  // Stop the audience player’s lookahead when it gives up the stage.
   mediaBlobs?.want([]);
   stageHost.replaceChildren();
   stageHost.hidden = true;
@@ -387,6 +396,7 @@ function mountSpeaker(): void {
   speakerHost.hidden = false;
   speaker = createSpeakerView({
     host: speakerHost,
+    liveVideos: true,
     resolveSrc,
     onCommand: sendCommand,
     onNotesChange: (slideId, notes) => {
@@ -496,6 +506,13 @@ bus?.subscribe((message) => {
     if (deck) return;
     setMediaVariants(message.mediaVariants);
     applyDeck(message.deck, message.themeCss, 'seed');
+    return;
+  }
+  if (message.kind === 'videos') {
+    if (role === 'speaker' && lastState.cursor.slide === message.cursor.slide && lastState.cursor.step === message.cursor.step) {
+      lastState = { ...lastState, videos: message.videos };
+      speaker?.setState(lastState);
+    }
     return;
   }
   if (message.kind === 'state') {

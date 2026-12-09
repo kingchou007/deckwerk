@@ -1,5 +1,5 @@
 import { type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -232,7 +232,7 @@ describe.skipIf(!electronBinary || process.platform === 'win32')('leaving a desk
     );
   }, 120_000);
 
-  it('saves notes typed in Speaker View to the current slide', async () => {
+  it('synchronizes the window-sharing pair in both directions and saves notes on the current slide', async () => {
     workDir = await mkdtemp(join(tmpdir(), 'present-notes-desktop-'));
     const appDir = join(workDir, 'app');
     const profileDir = join(workDir, 'electron-profile');
@@ -241,6 +241,16 @@ describe.skipIf(!electronBinary || process.platform === 'win32')('leaving a desk
     await mkdir(profileDir, { recursive: true });
     await materializeDesktopApp(appDir, 'deckwerk-present-notes-test');
     await writeDeck(deckDir);
+    const talk = await loadDeck(deckDir);
+    await mkdir(join(deckDir, 'assets'), { recursive: true });
+    await copyFile('decks/demo-deck/assets/testclip.mp4', join(deckDir, 'assets', 'testclip.mp4'));
+    talk.slides[1].elements.push({
+      id: 'clip', type: 'video', src: 'assets/testclip.mp4', fit: 'contain',
+      x: 0, y: 0, w: 640, h: 360, rot: 0, z: 2, opacity: 1, class: [], style: {},
+      autoplay: false, loop: false, muted: true, controls: true,
+      start: 0, end: null, poster: null, sourceBox: null,
+    });
+    await saveDeck(deckDir, talk);
 
     const app = await launchDesktopApp(appDir, [deckDir], { profileDir, cwd: appDir });
     appProcess = app.process;
@@ -251,7 +261,8 @@ describe.skipIf(!electronBinary || process.platform === 'win32')('leaving a desk
       'the editor did not open the deck',
       (ready) => ready,
     );
-    await editor.evaluate(`window.api.present(0, { speakerView: true })`);
+    await editor.click('[aria-label="Presentation options"]');
+    await editor.clickByText('[role="menuitem"]', 'Present in Zoom / Teams (share a window)');
     const speakerTarget = await findTarget(
       app.debugPort,
       (candidate) => candidate.url.includes('/presenter/index.html'),
@@ -264,6 +275,9 @@ describe.skipIf(!electronBinary || process.platform === 'win32')('leaving a desk
       (ready) => ready,
     );
 
+    await speaker.click('.speaker-fullscreen');
+    await eventually(() => speaker!.evaluate<boolean>('!!document.fullscreenElement'),
+      'Speaker View did not enter full screen', Boolean);
     await speaker.click('.speaker-notes');
     await speaker.typeKeys('Presenter note');
     await speaker.key('Tab', 9);
@@ -273,5 +287,59 @@ describe.skipIf(!electronBinary || process.platform === 'win32')('leaving a desk
       (notes) => notes === 'Presenter note',
     );
     expect((await loadDeck(deckDir)).slides[1]?.notes).toBe('');
+    const audienceTarget = await findTarget(app.debugPort, (target) => target.url.includes('/present/index.html'), app.log);
+    audience = await Cdp.connect(audienceTarget.webSocketDebuggerUrl!);
+    const audienceHeight = await audience.evaluate<number>('innerHeight');
+    await speaker.click('.audience-fullscreen');
+    await eventually(() => audience!.evaluate<number>('innerHeight'), 'audience did not expand',
+      (height) => height > audienceHeight);
+    await audience.key('f', 70);
+    await eventually(() => audience!.evaluate<number>('innerHeight'), 'audience did not restore its size',
+      (height) => height === audienceHeight);
+    expect(await audience.evaluate<string[]>(shownProbe("document.getElementById('root')"))).toEqual(['t1']);
+    await speaker.click('.speaker-next-button');
+    await eventually(
+      () => audience!.evaluate<string[]>(shownProbe("document.getElementById('root')")),
+      'speaker advance did not reach the shared window',
+      (ids) => ids.length === 1 && ids[0] === 't2',
+    );
+    const source = "document.querySelector('#root [data-element-id=clip] video')";
+    const mirror = "document.querySelector('.speaker-current [data-element-id=clip] video')";
+    await audience.evaluate(`(async v => { v.playbackRate = 1.5; await v.play(); })(${source})`);
+    await eventually(async () => {
+      const [a, b] = await Promise.all([
+        audience!.evaluate<number>(`${source}.currentTime`),
+        speaker!.evaluate<number>(`(v => v && !v.paused && v.muted && v.playbackRate === 1.5 ? v.currentTime : -1)(${mirror})`),
+      ]);
+      return a > 0.5 && Math.abs(a - b) < 0.2;
+    }, 'the speaker video did not follow audience playback and rate', Boolean);
+    const clipBounds = await audience.evaluate<{ x: number; y: number; width: number; height: number }>(
+      `(v => { const r = v.getBoundingClientRect(); return { x: r.x + r.width / 4, y: r.y + r.height / 4,
+        width: r.width / 2, height: r.height / 2 }; })(${source})`,
+    );
+    const captureVideo = async () => (await audience!.call('Page.captureScreenshot', {
+      format: 'png', clip: { ...clipBounds, scale: 1 },
+    })).data;
+    const firstFrame = await captureVideo();
+    expect(typeof firstFrame).toBe('string');
+    await eventually(captureVideo, 'audience video pixels stayed frozen during speaker fullscreen',
+      (frame) => typeof frame === 'string' && frame !== firstFrame);
+    await audience.evaluate(`(v => { v.pause(); v.currentTime = 3.25; })(${source})`);
+    await eventually(
+      () => speaker!.evaluate<boolean>(`(v => v.paused && Math.abs(v.currentTime - 3.25) < 0.04)(${mirror})`),
+      'the speaker video did not follow a paused seek', Boolean,
+    );
+    await speaker.click('.speaker-fullscreen');
+    await eventually(() => speaker!.evaluate<boolean>('!document.fullscreenElement'),
+      'Speaker View did not return to its window', Boolean);
+
+    await audience.key('ArrowLeft', 37);
+    await eventually(
+      () => speaker!.evaluate<boolean>(`document.querySelector('.speaker-current [data-element-id="t1"]') !== null
+        && document.querySelector('.speaker-notes').value === 'Presenter note'`),
+      'audience navigation did not restore the matching slide and notes',
+      (ready) => ready,
+    );
+
   }, 120_000);
 });

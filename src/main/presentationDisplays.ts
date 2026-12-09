@@ -28,11 +28,9 @@ export function shouldOpenSpeakerView(
 }
 
 /**
- * A forced one-display Speaker View owns that display. Its audience player
- * still runs as the presentation state source, but must never flash on screen
- * before the speaker controls are ready.
+ * On one display the audience and speaker share a desktop as ordinary windows.
  */
-export function shouldShowAudienceWindow(
+export function shouldFullscreenAudience(
   audience: { id: number },
   presenter: { id: number },
   openSpeakerView: boolean,
